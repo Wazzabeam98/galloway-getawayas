@@ -82,7 +82,7 @@ export async function POST(req: Request) {
 
         const { data: provider } = await admin
             .from('service_providers')
-            .select('id, contact_email')
+            .select('id, owner_id, contact_email')
             .eq('id', saved.provider_id)
             .maybeSingle();
 

@@ -10,6 +10,7 @@ import { formatGBP } from '@/lib/formatMoney';
 import { ukDate, londonDayKey } from '@/lib/dayKey';
 import { firstName } from '@/lib/utils';
 import { sendEmail, emailLayout, escapeHtml, button, SITE_URL, NEUTRAL_SUBTITLE } from '@/lib/email';
+import { providerEmailRecipient } from '@/lib/providerRecipient';
 import { ORDER_FUNDS_COLUMNS, fundsFlowOf, issueExperienceRefund, clawbackDue, providerSharePence } from '@/lib/experienceFunds';
 import { checkAdminOrderRefund, adminRefundKey, orderIsRefundable } from '@/lib/adminOrderRefund';
 
@@ -376,8 +377,8 @@ async function tellProvider(
     money: { flow: 'direct' | 'held'; afterPayout: boolean; reversed: number; owed: number; payoutAfter: number | null }
 ): Promise<void> {
     try {
-        const { data: prov } = await admin.from('service_providers').select('contact_email').eq('id', order.provider_id).maybeSingle();
-        const to = String((prov && prov.contact_email) || '').trim();
+        const { data: prov } = await admin.from('service_providers').select('owner_id, contact_email').eq('id', order.provider_id).maybeSingle();
+        const to = await providerEmailRecipient(admin, prov);
         if (!to) return;
         const guest = escapeHtml((await guestFirstName(admin, order)) || 'your guest');
         const date = escapeHtml(ukDate(order.service_date));

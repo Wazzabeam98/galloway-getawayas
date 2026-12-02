@@ -1,4 +1,5 @@
 import { sendEmail, emailLayout, escapeHtml, button, SITE_URL, formatDate, NEUTRAL_SUBTITLE } from '@/lib/email';
+import { providerEmailRecipient } from '@/lib/providerRecipient';
 import { formatGBP } from '@/lib/formatMoney';
 
 // Turn a paid-but-held CHANGE REQUEST (extra places on a comes_to_you booking)
@@ -25,9 +26,10 @@ export async function authoriseChangeRequest(
     if (!child) return { authorised: false };
 
     try {
-        const { data: prov } = await admin.from('service_providers').select('business_name, contact_email').eq('id', child.provider_id).maybeSingle();
-        if (prov && prov.contact_email) {
-            await sendEmail(prov.contact_email, 'A guest wants to add to a booking', emailLayout(
+        const { data: prov } = await admin.from('service_providers').select('owner_id, business_name, contact_email').eq('id', child.provider_id).maybeSingle();
+        const to = await providerEmailRecipient(admin, prov);
+        if (to) {
+            await sendEmail(to, 'A guest wants to add to a booking', emailLayout(
                 '<p>A guest has asked to add ' + (child.quantity || 1) + ' more to their ' + escapeHtml(child.item_name || 'booking')
                 + ' on ' + escapeHtml(formatDate(String(child.service_date))) + '. Their card is held for ' + formatGBP(child.price || 0)
                 + ', not charged — accept within 48 hours to take it, or decline to release it.</p>'

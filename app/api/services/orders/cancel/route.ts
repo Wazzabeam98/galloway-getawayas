@@ -8,6 +8,7 @@ import { canTransition } from '@/lib/serviceOrders';
 import { providerFirstName } from '@/lib/providerName';
 import { guestMayCancelFree, shapeOf } from '@/lib/serviceSlots';
 import { sendEmail, emailLayout, escapeHtml, button, SITE_URL, NEUTRAL_SUBTITLE, formatDate } from '@/lib/email';
+import { providerEmailRecipient } from '@/lib/providerRecipient';
 import { logError } from '@/lib/logError';
 import { orderCancelTerms } from '@/lib/orderCancelTerms';
 
@@ -157,6 +158,9 @@ export async function POST(request: Request) {
                 .from('service_providers')
                 .select('cancellation_window_hours, business_name, contact_email, owner_id, guest_details')
                 .eq('id', order.provider_id).maybeSingle();
+            // Where the provider notices below go: their contact_email, or the
+            // owner's account address when that is blank (lib/providerRecipient).
+            const provTo = await providerEmailRecipient(admin, prov);
             // THE TERMS THIS ORDER WAS BOOKED UNDER — stamped on the order at
             // checkout (lib/orderCancelTerms), never the provider's live policy, so
             // a provider changing their policy later can't rewrite a paid booking.
@@ -185,8 +189,8 @@ export async function POST(request: Request) {
                 // provider turned up to a booking that was gone. The 'ask' and
                 // 'forfeit' branches already notify; this closes the gap.
                 try {
-                    if (prov && prov.contact_email) {
-                        await sendEmail(prov.contact_email, 'A booking was cancelled and refunded', emailLayout(
+                    if (provTo) {
+                        await sendEmail(provTo, 'A booking was cancelled and refunded', emailLayout(
                             '<p>A guest has cancelled their booking for '
                             + escapeHtml(formatDate(order.service_date))
                             + ' and been refunded in full — it was before your cancellation window. Please don’t attend or prepare for it; the date is free again.</p>'
@@ -224,8 +228,8 @@ export async function POST(request: Request) {
                     });
                 }
                 try {
-                    if (prov && prov.contact_email) {
-                        await sendEmail(prov.contact_email, 'A guest has asked to cancel', emailLayout(
+                    if (provTo) {
+                        await sendEmail(provTo, 'A guest has asked to cancel', emailLayout(
                             '<p>A guest has asked to cancel their booking for '
                             + escapeHtml(formatDate(order.service_date))
                             + ' and would like a refund. It’s inside your cancellation window, so the choice is yours — refund them from your dashboard, or reply.</p>'
@@ -262,8 +266,8 @@ export async function POST(request: Request) {
                 if (done && done.length) await releaseSeat();   // the date/seat reopens; provider keeps the money
                 await settleChildren('forfeit');                 // added places forfeit with it — money stays, seats reopen
                 try {
-                    if (prov && prov.contact_email) {
-                        await sendEmail(prov.contact_email, 'A guest cancelled — you keep the payment', emailLayout(
+                    if (provTo) {
+                        await sendEmail(provTo, 'A guest cancelled — you keep the payment', emailLayout(
                             '<p>A guest has cancelled their booking for '
                             + escapeHtml(formatDate(order.service_date))
                             + '. It was inside your cancellation window, so no refund was due — the payment stays yours, and the date is free again.</p>'

@@ -44,7 +44,7 @@ export async function GET(request: Request) {
             try {
                 const [{ data: provider }, listingRes] = await Promise.all([
                     admin.from('service_providers')
-                        .select('id, contact_email, sms_opt_out')
+                        .select('id, owner_id, contact_email, sms_opt_out')
                         .eq('id', enquiry.provider_id).maybeSingle(),
                     enquiry.listing_id
                         ? admin.from('listings').select('id, title, location').eq('id', enquiry.listing_id).maybeSingle()

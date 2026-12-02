@@ -53,7 +53,7 @@ export async function GET(request: Request) {
     // enquiry yet and is owed nothing.
     const { data: providers, error } = await admin
         .from('service_providers')
-        .select('id, business_name, contact_email, trade, plan, status, trial_ends_at, stripe_subscription_id, subscription_status, reminders_sent, billing_token_hash')
+        .select('id, owner_id, business_name, contact_email, trade, plan, status, trial_ends_at, stripe_subscription_id, subscription_status, reminders_sent, billing_token_hash')
         .eq('plan', 'subscription')
         .eq('status', 'approved')
         .not('trial_ends_at', 'is', null)
@@ -97,7 +97,7 @@ export async function GET(request: Request) {
                 }
 
                 for (const reminder of due) {
-                    const ok = await sendReminder(reminder, provider, billingLink(token));
+                    const ok = await sendReminder(admin, reminder, provider, billingLink(token));
 
                     if (!ok) {
                         // The ask is the one that costs money when it goes

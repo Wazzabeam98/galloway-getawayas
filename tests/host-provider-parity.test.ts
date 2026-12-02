@@ -202,7 +202,7 @@ test('the review is still saved as the guest — the row policy and window trigg
     assert.match(route, /createRouteHandlerClient/);
     assert.match(route, /await supabase\.from\('reviews'\)\.insert\(/, 'inserted with the guest\'s own client');
     assert.doesNotMatch(route, /admin\.from\('reviews'\)\.insert/, 'never with the service role');
-    assert.match(route, /sendEmail\(String\(provider\.contact_email\), subject, html, false\)/, 'no second push: the reviews trigger pushes the owner');
+    assert.match(route, /sendEmail\(to, subject, html, false\)/, 'no second push: the reviews trigger pushes the owner');
 });
 
 test('the review-request cron: once per booking, never after a review, never when switched off', () => {

@@ -13,6 +13,7 @@
 // exercised by a unit test, and the '@/' alias is a build-time path Node cannot
 // resolve at runtime.
 import { sendEmail, emailLayout, escapeHtml, button, SITE_URL, formatDate, NEUTRAL_SUBTITLE } from './email';
+import { providerEmailRecipient } from './providerRecipient';
 import { foldOrderFamily } from './orderFamily';
 import { formatTime } from './utils';
 import { formatGBP } from './formatMoney';
@@ -76,10 +77,11 @@ export async function notifyTopUpConfirmed(admin: any, child: ConfirmedTopUp): P
     // The provider's diary notification — the count went up.
     try {
         const { data: prov } = await admin
-            .from('service_providers').select('contact_email').eq('id', child.provider_id).maybeSingle();
-        if (prov && prov.contact_email) {
+            .from('service_providers').select('owner_id, contact_email').eq('id', child.provider_id).maybeSingle();
+        const to = await providerEmailRecipient(admin, prov);
+        if (to) {
             await sendEmail(
-                prov.contact_email,
+                to,
                 'A guest added ' + added + ' ' + placeWord + ' — ' + formatDate(String(child.service_date || '')),
                 emailLayout(
                     '<p>A guest has added <strong>' + added + ' more ' + placeWord + '</strong> to their booking of '

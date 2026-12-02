@@ -29,6 +29,7 @@
 // answering on his behalf; it cannot harvest a host's phone number.
 
 import { adminClient } from '@/lib/supabaseAdmin';
+import { providerEmailRecipient } from '@/lib/providerRecipient';
 import { isAutomatedTestAddress } from '@/lib/testAddresses';
 import {
     sendEmail,
@@ -145,7 +146,9 @@ export async function announceEnquiry(
         : 'New enquiry — ' + trade.toLowerCase() + ', ' + where + ' (' + String(enquiry.reference) + ')';
 
     // ---- the tradesman ----------------------------------------------------
-    if (provider && provider.contact_email) {
+    // contact_email, or the owner's proved account address when it is blank.
+    const providerTo = await providerEmailRecipient(adminClient(), provider);
+    if (providerTo) {
         // NO COUNTDOWN AND NO MECHANISM, for him either. Telling a tradesman
         // "answer within twenty minutes or we hand over your number anyway"
         // is telling him that doing nothing has the same outcome as saying
@@ -180,7 +183,7 @@ export async function announceEnquiry(
             + '<p style="margin:0;font-size:14px;color:#6b7280;">' + afterwards + '</p>';
 
         result.provider = await sendEmail(
-            String(provider.contact_email),
+            providerTo,
             subject,
             emailLayout(
                 opening + summaryBlock(enquiry) + detailRows(jobRows(enquiry, listing)) + actions,
@@ -194,7 +197,7 @@ export async function announceEnquiry(
         if (!result.provider) {
             await logError('service-enquiry-provider-email', {
                 enquiry: String(enquiry.id),
-                to: String(provider.contact_email),
+                to: providerTo,
             });
         }
     }
@@ -356,10 +359,13 @@ export async function announceResponse(
     //
     // Sent to his REGISTERED address, never to whoever pressed the button. The
     // whole forwarded-token defence rests on this line.
-    if (accepted && provider && provider.contact_email
-        && !isAutomatedTestAddress(provider.contact_email)) {
+    // His REGISTERED address — contact_email, or the owner's proved account
+    // address when blank. Never whoever pressed the button; the forwarded-token
+    // defence rests on this being the provider's own address, which both are.
+    const providerTo = await providerEmailRecipient(adminClient(), provider);
+    if (accepted && providerTo && !isAutomatedTestAddress(providerTo)) {
         result.provider = await sendEmail(
-            String(provider.contact_email),
+            providerTo,
             'Here are their details (' + String(enquiry.reference) + ')',
             emailLayout(
                 '<p style="margin:0 0 16px;font-size:16px;">You said yes. Here is how to reach them — '
@@ -612,9 +618,10 @@ export async function announceChangeDecision(
     const place = String((listing && (listing.location || listing.title)) || enquiry.area_key || 'the cottage');
     const dayText = enquiry.preferred_date ? formatDate(enquiry.preferred_date) : 'the day agreed';
 
-    if (provider && provider.contact_email && !isAutomatedTestAddress(provider.contact_email)) {
+    const providerTo = await providerEmailRecipient(adminClient(), provider);
+    if (providerTo && !isAutomatedTestAddress(providerTo)) {
         result.provider = await sendEmail(
-            String(provider.contact_email),
+            providerTo,
             (accepted ? 'New day agreed' : 'Original day kept') + ' (' + String(enquiry.reference) + ')',
             emailLayout(
                 accepted
@@ -692,9 +699,10 @@ export async function announceCancellation(
         }
     } else {
         // host cancelled -> the tradesman, whose day is freed
-        if (provider && provider.contact_email && !isAutomatedTestAddress(provider.contact_email)) {
+        const providerTo = await providerEmailRecipient(adminClient(), provider);
+        if (providerTo && !isAutomatedTestAddress(providerTo)) {
             result.provider = await sendEmail(
-                String(provider.contact_email),
+                providerTo,
                 'A job has been called off (' + String(enquiry.reference) + ')',
                 emailLayout(
                     '<p style="margin:0 0 16px;font-size:16px;">The ' + escapeHtml(trade) + ' work at <strong>'
@@ -809,8 +817,9 @@ export async function announceUpcomingJob(enquiry: any, provider: any, listing: 
 
     const actions = button(SITE_URL + '/messages?e=' + String(enquiry.id), 'Open the job');
 
+    const providerTo = await providerEmailRecipient(adminClient(), provider);
     result.provider = await sendEmail(
-        String(provider.contact_email),
+        providerTo,
         subject,
         emailLayout(
             opening + summaryBlock(enquiry) + detailRows(rows) + actions,
@@ -820,7 +829,7 @@ export async function announceUpcomingJob(enquiry: any, provider: any, listing: 
         )
     );
     if (!result.provider) {
-        await logError('service-job-reminder-email', { enquiry: String(enquiry.id), to: String(provider.contact_email) });
+        await logError('service-job-reminder-email', { enquiry: String(enquiry.id), to: providerTo });
     }
     return result;
 }
