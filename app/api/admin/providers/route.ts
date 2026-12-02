@@ -359,6 +359,33 @@ export async function POST(req: Request) {
                 return { status: 409, body: { ok: false, error: 'There are no changes waiting on that one.' } };
             }
 
+            // WHO HEARS ABOUT THE DECISION — resolved BEFORE anything is written.
+            //
+            // contact_email is the first choice but can be blank: a guest
+            // experience wizard can reach submit before the field is seeded from
+            // the account address (Route26 was approved on 1 Dec with
+            // contact_email '' and nobody was told). The owner's account address
+            // is a real, proved inbox — it confirmed the sign-up — so fall back to
+            // it. "There is nobody to tell" is knowable now and is NOT the same as
+            // a send that failed, so a decision with no address anywhere is
+            // refused here, before the status is written: a provider must never go
+            // live, or be turned down, with no way to be told and in silence.
+            let recipient = String(provider.contact_email || '').trim();
+            if (!recipient && provider.owner_id) {
+                try {
+                    const { data: ownerUser } = await admin.auth.admin.getUserById(provider.owner_id);
+                    recipient = String((ownerUser && ownerUser.user && ownerUser.user.email) || '').trim();
+                } catch {
+                    recipient = '';
+                }
+            }
+            if (!recipient) {
+                return { status: 409, body: { ok: false, error:
+                    'This business has no contact email, and there is no email on its '
+                    + 'owner account either, so they cannot be told of the decision. Add '
+                    + 'a contact email to the listing before deciding it.' } };
+            }
+
             const now = new Date().toISOString();
 
             // The digest is stamped from the row as it stands, which is what has
@@ -450,27 +477,6 @@ export async function POST(req: Request) {
             // from Resend, a dead network. Those come back as `false` and have to
             // be read.
             let emailed = false;
-
-            // WHO HEARS ABOUT THE DECISION.
-            //
-            // contact_email is the first choice, but it can be blank: a guest
-            // experience wizard can reach submit before the effect that seeds
-            // the field from the account address has run, and a blank was stored
-            // (Route26 was approved on 1 Dec with contact_email '' and nobody was
-            // told). The owner's account address is always a real, proved inbox —
-            // it confirmed the sign-up — so fall back to it rather than drop the
-            // decision on the floor. A genuinely address-less provider (neither)
-            // is logged LOUDLY below under its own kind, not as an ordinary send
-            // failure, because it means a live business can never be reached.
-            let recipient = String(provider.contact_email || '').trim();
-            if (!recipient && provider.owner_id) {
-                try {
-                    const { data: ownerUser } = await admin.auth.admin.getUserById(provider.owner_id);
-                    recipient = String((ownerUser && ownerUser.user && ownerUser.user.email) || '').trim();
-                } catch {
-                    recipient = '';
-                }
-            }
 
             try {
                 if (recipient) {
@@ -592,19 +598,15 @@ export async function POST(req: Request) {
             }
 
             if (!emailed) {
-                // A missing recipient is not the same as a send that bounced:
-                // it means the business has no address at all and will never be
-                // reachable about a booking or a payout either, so it gets its
-                // own error kind rather than hiding among ordinary send failures.
-                await logError(
-                    recipient ? 'service-provider-decision-email' : 'service-provider-decision-no-recipient',
-                    {
-                        provider: id,
-                        decision: decision,
-                        to: recipient || null,
-                        ...(recipient ? {} : { note: 'provider has no contact_email and no account email — nobody could be told of the decision' }),
-                    }
-                );
+                // A recipient is guaranteed by the refusal above, so this is a
+                // genuine send failure (no API key, a Resend refusal, a dead
+                // network) — not "nobody to tell". The decision still stands; the
+                // screen reads `emailed` and says the message did not go.
+                await logError('service-provider-decision-email', {
+                    provider: id,
+                    decision: decision,
+                    to: recipient,
+                });
             }
 
             // The decision stands either way, so this is not an error status. The

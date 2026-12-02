@@ -271,17 +271,26 @@ test('a blank contact_email falls back to the owner account address', async () =
     assert.equal(logged.length, 0, 'and nothing is logged, because it did send');
 });
 
-test('a provider with no address anywhere fails loudly under its own kind', async () => {
-    const { route, sent, logged } = load({
+test('a provider with no address anywhere is refused before it goes live', async () => {
+    const { route, sent, updates } = load({
         delivered: true, contactEmail: '', ownerEmail: null,
     });
     const res: any = await route.POST(call('approve'));
 
-    assert.equal(sent.length, 0, 'there was nobody to send to');
-    assert.equal(res.body.emailed, false, 'the screen must not report it went through');
-    assert.equal(logged.length, 1);
-    assert.match(logged[0].message, /service-provider-decision-no-recipient/,
-        'a missing recipient is its own error kind, not an ordinary send failure');
+    // Refused up front — the decision is not written at all, so a business can
+    // never go live with no way to be told of it, in silence.
+    assert.equal(res.status, 409, 'refused, not quietly decided');
+    assert.match(res.body.error, /no contact email/i);
+    assert.equal(updates.length, 0, 'the business does NOT go live with nobody to tell');
+    assert.equal(sent.length, 0, 'and nothing is sent');
+});
+
+test('a decline with no address anywhere is refused too', async () => {
+    const { route, updates } = load({ contactEmail: '', ownerEmail: null });
+    const res: any = await route.POST(call('decline', 'The photos are of a different business.'));
+
+    assert.equal(res.status, 409);
+    assert.equal(updates.length, 0, 'it must not be declined with no way to send the reason');
 });
 
 // ---------------------------------------------------------------------------
