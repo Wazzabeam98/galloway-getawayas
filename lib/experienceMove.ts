@@ -13,6 +13,7 @@
 // '@/' alias is a build-time path Node cannot resolve at runtime (the same reason
 // experienceCancel.ts and slotNotify.ts import relatively).
 import { sendEmail, emailLayout, detailRows, escapeHtml, formatDate, NEUTRAL_SUBTITLE } from './email';
+import { providerEmailRecipient } from './providerRecipient';
 import { formatTime } from './utils';
 import { logError } from './logError';
 
@@ -186,9 +187,10 @@ export async function moveOrderFamily(
             .eq('id', args.orderId)
             .maybeSingle();
         const { data: prov } = order
-            ? await admin.from('service_providers').select('contact_email').eq('id', order.provider_id).maybeSingle()
+            ? await admin.from('service_providers').select('owner_id, contact_email').eq('id', order.provider_id).maybeSingle()
             : { data: null };
-        if (prov && prov.contact_email) {
+        const to = await providerEmailRecipient(admin, prov);
+        if (to) {
             const mail = moveProviderEmail({
                 business: order.provider_business_name,
                 itemName: order.item_name,
@@ -198,7 +200,7 @@ export async function moveOrderFamily(
                 toTime: result.toTime,
                 seats: result.seats,
             });
-            await sendEmail(String(prov.contact_email), mail.subject, mail.html);
+            await sendEmail(to, mail.subject, mail.html);
             result.notified = true;
         }
     } catch (e: any) {

@@ -3,6 +3,7 @@ import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
 import { adminClient } from '@/lib/supabaseAdmin';
 import { sendEmail } from '@/lib/email';
+import { providerEmailRecipient } from '@/lib/providerRecipient';
 import { firstName } from '@/lib/utils';
 import { logError } from '@/lib/logError';
 import { experienceReviewReceivedEmail } from '@/lib/experienceReviewEmails';
@@ -58,18 +59,19 @@ export async function POST(req: Request) {
             // The review shows on the provider's public page once published.
             revalidateExperiencePage(order && order.provider_id);
             const { data: provider } = order && order.provider_id
-                ? await admin.from('service_providers').select('business_name, contact_email').eq('id', order.provider_id).maybeSingle()
+                ? await admin.from('service_providers').select('owner_id, business_name, contact_email').eq('id', order.provider_id).maybeSingle()
                 : { data: null as any };
             const { data: reviewer } = await admin.from('profiles')
                 .select('full_name, first_name, last_name, preferred_name, show_full_name').eq('id', user.id).maybeSingle();
-            if (provider && provider.contact_email) {
+            const to = await providerEmailRecipient(admin, provider);
+            if (to) {
                 const { subject, html } = experienceReviewReceivedEmail({
                     title: provider.business_name || '',
                     reviewerFirst: firstName(reviewer as any, 'A guest'),
                     rating,
                     comment,
                 });
-                await sendEmail(String(provider.contact_email), subject, html, false);
+                await sendEmail(to, subject, html, false);
             }
         } catch (mailErr: any) {
             await logError('experience review: the provider could not be told', String((mailErr && mailErr.message) || mailErr), { path: '/api/services/reviews', userId: user.id });

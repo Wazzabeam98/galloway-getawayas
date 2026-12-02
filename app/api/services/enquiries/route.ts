@@ -390,7 +390,7 @@ export async function POST(req: Request) {
                     // clock. Two enquiries in the same second both reach here;
                     // only one writes, and only the one that wrote may tell him
                     // his free period has begun.
-                    .select('id, business_name, contact_email, trial_ends_at')
+                    .select('id, owner_id, business_name, contact_email, trial_ends_at')
                     .maybeSingle();
 
                 if (trialError) {
@@ -415,7 +415,7 @@ export async function POST(req: Request) {
                 // failed, `stamped` is null and he is told nothing, because
                 // nothing happened.
                 if (stamped) {
-                    const told = await sendTrialStarted(stamped);
+                    const told = await sendTrialStarted(admin, stamped);
 
                     if (told) {
                         // Recorded so the ladder knows, and guarded in the

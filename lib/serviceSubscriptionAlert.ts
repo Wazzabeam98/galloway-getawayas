@@ -26,6 +26,7 @@ import {
     NEUTRAL_SUBTITLE,
 } from '@/lib/email';
 import { isAutomatedTestAddress } from '@/lib/testAddresses';
+import { providerEmailRecipient } from '@/lib/providerRecipient';
 import { logError } from '@/lib/logError';
 import { SUBSCRIPTION_MONTHLY, TRIAL_PERIOD_LABEL } from '@/lib/serviceProviders';
 import { GRACE_DAYS, Reminder, graceEndsAt, reminderByKey } from '@/lib/serviceSubscription';
@@ -156,11 +157,12 @@ export function reminderBody(reminder: Reminder, provider: any, link: string | n
 // sendEmail — the caller has to read it, because an unsent "time to add a
 // card" is the one failure that silently costs money.
 export async function sendReminder(
+    admin: any,
     reminder: Reminder,
     provider: any,
     link: string | null
 ): Promise<boolean> {
-    const to = String((provider && provider.contact_email) || '');
+    const to = await providerEmailRecipient(admin, provider);
     if (!to) return false;
 
     // A test run must not ring a real tradesman's bell.
@@ -196,12 +198,12 @@ export function billingLink(token: string | null): string | null {
 // Returns whether it went. The caller records 'trial_started' only on a true,
 // so a failure leaves the key absent — which is honest, and which nothing
 // retries on purpose: see the note on the REMINDERS entry.
-export async function sendTrialStarted(provider: any): Promise<boolean> {
+export async function sendTrialStarted(admin: any, provider: any): Promise<boolean> {
     const reminder = reminderByKey('trial_started');
     if (!reminder) return false;
 
     // No card link in this one — there is nothing to pay for six months.
-    return sendReminder(reminder, provider, null);
+    return sendReminder(admin, reminder, provider, null);
 }
 
 // ---------------------------------------------------------------------------
@@ -254,12 +256,12 @@ export async function notifyPaymentFailed(
 
         const { data: prov } = await admin
             .from('service_providers')
-            .select('id, business_name, contact_email, reminders_sent')
+            .select('id, owner_id, business_name, contact_email, reminders_sent')
             .eq('stripe_subscription_id', subscriptionId)
             .maybeSingle();
         if (!prov) return 'no_provider';
 
-        const to = String(prov.contact_email || '');
+        const to = await providerEmailRecipient(admin, prov);
         if (!to || isAutomatedTestAddress(to)) return 'skipped';
 
         const key = paymentFailedKey(invoiceId);
