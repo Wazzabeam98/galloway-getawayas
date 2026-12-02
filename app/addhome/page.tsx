@@ -22,6 +22,7 @@ import { addressLineLabel, isSiteType } from '@/lib/propertyTypes';
 import Env from '@/config/Env';
 import { compressImage, readImageDimensions } from '@/lib/compressImage';
 import { tinyImageProblem, GALLERY_CROP_ASPECT, CARD_CROP_ASPECT } from '@/lib/photoRules';
+import { isZipFile, extractImagesFromZip } from '@/lib/photoZip';
 import { generateRandomNumber, getImageUrl, timeInputValue } from '@/lib/utils';
 import { toast } from 'react-toastify';
 import { DEFAULT_COMMISSION_PERCENT, feeAmount, netOfFee } from '@/lib/fees';
@@ -611,9 +612,30 @@ export default function AddHome() {
         // Firefox and Android can't, so compressImage throws on them. Name that
         // plainly instead of the generic "couldn't be read".
         const isHeic = (f: File) => /\.(heic|heif)$/i.test(f.name) || /(heic|heif)/i.test(f.type);
+
+        // A HOST PICKED A ZIP OF PHOTOS. Open it here and feed the images inside
+        // through the same pipeline as everything else; the archive itself is
+        // never uploaded. A zip we can't open, or one with no photos in it, gets
+        // a plain message that says what to do instead — the old path just said
+        // "couldn't be read" (a real host hit exactly this, 14 Nov 2026). See
+        // lib/photoZip.
+        let zipMessage = '';
+        const toProcess: File[] = [];
+        for (const file of files) {
+            if (!isZipFile(file)) { toProcess.push(file); continue; }
+            const { files: fromZip, problem } = await extractImagesFromZip(file);
+            toProcess.push(...fromZip);
+            if (!fromZip.length) {
+                zipMessage = problem === 'no-images'
+                    ? '“' + file.name + '” didn’t contain any photos we could read. Add your photos as JPEGs or PNGs.'
+                    : 'We couldn’t open “' + file.name + '”. Unzip it on your device and add the photos — you can select them all at once.';
+                logPhotoIssue('zip could not be used: ' + (problem || 'unknown'), file, null);
+            }
+        }
+
         let tooSmall = 0;
         let heicUnreadable = 0;
-        for (const file of files) {
+        for (const file of toProcess) {
             // Refuse a photo that is too small to look sharp before it is
             // compressed or uploaded (lib/photoRules). The floor is now the
             // lenient one \u2014 only genuinely tiny images are blocked. A size we
@@ -659,9 +681,12 @@ export default function AddHome() {
         }
 
         // One combined line when several were too small, rather than flashing
-        // each in turn — the single-photo case keeps its exact message above.
+        // each in turn — the single-photo case keeps its exact message above,
+        // which names the sizes. No fixed pixel count here: it must not contradict
+        // tinyImageProblem's actual floor (it used to claim 1024 × 683, which is
+        // not the floor the wizard enforces).
         if (tooSmall > 1) {
-            setFormError(tooSmall + ' photos were too small to look sharp (they need to be at least 1024 × 683 pixels) and weren’t added.');
+            setFormError(tooSmall + ' of those images were too small to use and weren’t added — add larger photos (the original, not a thumbnail copy).');
         }
 
         // HEIC takes precedence in the message, because the fix is different:
@@ -671,6 +696,10 @@ export default function AddHome() {
                 ? 'That looks like an iPhone photo (HEIC) this browser can’t open. Add it from your phone, or save it as a JPEG first.'
                 : heicUnreadable + ' of those are iPhone photos (HEIC) this browser can’t open. Add them from your phone, or save them as JPEG first.');
         }
+
+        // A whole archive that opened to nothing is the most surprising outcome,
+        // and the clearest thing to act on, so it has the last word.
+        if (zipMessage) setFormError(zipMessage);
 
         setProcessingPhotos(false);
         processingPhotosRef.current = false;
@@ -1359,10 +1388,10 @@ export default function AddHome() {
 
                         <label className="h-32 rounded-2xl border-2 border-dashed border-slate-300 hover:border-slate-400 flex flex-col items-center justify-center cursor-pointer text-slate-500 text-sm">
                             <span className="font-semibold mb-1">+ Add photos</span>
-                            <span>{processingPhotos ? 'Uploading your photos\u2026' : 'Straight from your phone is fine'}</span>
+                            <span>{processingPhotos ? 'Uploading your photos\u2026' : 'Straight from your phone, or a .zip of photos'}</span>
                             <input
                                 type="file"
-                                accept="image/*"
+                                accept="image/*,.zip,application/zip,application/x-zip-compressed"
                                 multiple
                                 onChange={handlePhotosChange}
                                 className="hidden"
