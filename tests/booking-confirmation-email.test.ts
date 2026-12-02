@@ -91,13 +91,29 @@ const call = () =>
         body: JSON.stringify({ type: 'booking_status', bookingId: 'b1' }),
     });
 
+// Dates are relative to today, not hard-coded, so the booking stays in the
+// future and the free-cancellation window stays open whenever the suite runs.
+// Hard-coded 2026 dates rotted: once they fell into the past the email switched
+// to the "outside the free-cancellation window" copy and the window test failed
+// for no reason but the calendar.
+function dayKey(offsetDays: number): string {
+    const d = new Date();
+    d.setUTCHours(12, 0, 0, 0);
+    d.setUTCDate(d.getUTCDate() + offsetDays);
+    return d.toISOString().slice(0, 10);
+}
+const CHECK_IN = dayKey(40);
+const CHECK_OUT = dayKey(43);
+const BALANCE_DUE = dayKey(10);
+const FREE_CANCEL_UNTIL = dayKey(35);
+
 const base = {
     id: 'b1', listing_id: 'l1', guest_id: GUEST, host_id: HOST,
-    check_in: '2026-11-26', check_out: '2026-11-29', guests: 2,
+    check_in: CHECK_IN, check_out: CHECK_OUT, guests: 2,
     total_price: 600, status: 'confirmed',
     amount_paid: 150, amount_refunded: 0,
-    balance_amount: 450, balance_due_date: '2026-10-27',
-    free_cancel_until: '2026-11-21',
+    balance_amount: 450, balance_due_date: BALANCE_DUE,
+    free_cancel_until: FREE_CANCEL_UNTIL,
 };
 
 test('a deposit booking is told when the balance comes out', async () => {
@@ -112,7 +128,7 @@ test('a deposit booking is told when the balance comes out', async () => {
     const html = sent[0].html;
     assert.match(html, /Still to pay/);
     assert.match(html, /&pound;450\.00/, 'the balance, not the total');
-    assert.match(html, /2026-10-27/, 'the date it is taken');
+    assert.match(html, new RegExp(BALANCE_DUE), 'the date it is taken');
     assert.match(html, /same card/);
     assert.match(html, /pay it sooner/, 'and that they need not wait');
 });
@@ -123,7 +139,7 @@ test('the free-cancellation deadline and what they get back are both there', asy
     const html = sent[0].html;
 
     assert.match(html, /Free cancellation/);
-    assert.match(html, /2026-11-21/, 'the deadline');
+    assert.match(html, new RegExp(FREE_CANCEL_UNTIL), 'the deadline');
     assert.match(html, /&pound;150\.00/, 'what they would get back — what they have actually paid');
     assert.doesNotMatch(html, /&pound;600\.00 today/, 'not the headline price they have not paid');
 });
