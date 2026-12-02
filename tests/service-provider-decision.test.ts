@@ -50,6 +50,8 @@ function load(options: {
     customLabel?: string | null;
     audience?: string;
     shape?: string;
+    contactEmail?: string | null;
+    ownerEmail?: string | null;
 } = {}) {
     const delivered = options.delivered !== false;
     const sent: any[] = [];
@@ -58,9 +60,10 @@ function load(options: {
 
     const provider = {
         id: PROVIDER_ID,
+        owner_id: 'owner-1',
         business_name: 'Solway Sparkle',
         logo: null,
-        contact_email: 'hello@solwaysparkle.test',
+        contact_email: options.contactEmail === undefined ? 'hello@solwaysparkle.test' : options.contactEmail,
         status: options.status || 'pending_review',
         trade: options.trade || 'sponge',
         does_gas: options.doesGas === true,
@@ -120,7 +123,22 @@ function load(options: {
         return chain;
     }
 
-    stubModule('@/lib/supabaseAdmin', { adminClient: () => ({ from: (t: string) => builder(t) }) });
+    stubModule('@/lib/supabaseAdmin', {
+        adminClient: () => ({
+            from: (t: string) => builder(t),
+            // The owner account's email — the fallback when contact_email is
+            // blank. `undefined` here means "no email on the account", so the
+            // default has none and a test opts in to one.
+            auth: {
+                admin: {
+                    getUserById: async (_id: string) => ({
+                        data: { user: { email: options.ownerEmail ?? null } },
+                        error: null,
+                    }),
+                },
+            },
+        }),
+    });
     stubModule('@supabase/auth-helpers-nextjs', {
         createRouteHandlerClient: () => ({
             auth: { getUser: async () => ({ data: { user: { id: ADMIN_ID } } }) },
@@ -227,6 +245,60 @@ test('an email that did send reports so, and logs nothing', async () => {
 
     assert.equal(res.body.emailed, true);
     assert.equal(logged.length, 0);
+});
+
+// ---------------------------------------------------------------------------
+// THERE IS NOBODY TO TELL.
+//
+// A guest experience sign-up never asks for a contact email, so the row is
+// routinely blank — and Route26 was approved on 1 December 2026 with a blank
+// one. The decision saved, the email was skipped because `if (contact_email)`
+// was false, and the only trace was a `to: null` row. The business went live
+// and was never told, in silence.
+//
+// Two things fix it, and both are tested: the blank falls back to the owner's
+// account email (which is always there), and a decision with no address
+// ANYWHERE is refused before the row is written, not decided quietly.
+// ---------------------------------------------------------------------------
+
+test('a blank contact email falls back to the owner account email', async () => {
+    const { route, sent, updates } = load({
+        contactEmail: '',
+        ownerEmail: 'sarah@example.com',
+    });
+    const res: any = await route.POST(call('approve'));
+
+    assert.equal(res.status, 200);
+    assert.equal(updates[0].patch.status, 'approved', 'the approval still happens');
+    assert.equal(sent.length, 1, 'and the business is still emailed');
+    assert.equal(sent[0].to, 'sarah@example.com',
+        'the account email is used when the row has no contact email');
+});
+
+test('a whitespace-only contact email is treated as blank', async () => {
+    const { route, sent } = load({ contactEmail: '   ', ownerEmail: 'sarah@example.com' });
+    const res: any = await route.POST(call('approve'));
+
+    assert.equal(res.status, 200);
+    assert.equal(sent[0].to, 'sarah@example.com');
+});
+
+test('a decision with no address anywhere is refused before anything is written', async () => {
+    const { route, sent, updates } = load({ contactEmail: '', ownerEmail: null });
+    const res: any = await route.POST(call('approve'));
+
+    assert.equal(res.status, 409, 'it is refused, not quietly decided');
+    assert.match(res.body.error, /no contact email/i);
+    assert.equal(updates.length, 0, 'the business does NOT go live with nobody to tell');
+    assert.equal(sent.length, 0);
+});
+
+test('a decline with no address anywhere is refused too', async () => {
+    const { route, updates } = load({ contactEmail: '', ownerEmail: null });
+    const res: any = await route.POST(call('decline', 'The photos are of a different business.'));
+
+    assert.equal(res.status, 409);
+    assert.equal(updates.length, 0, 'it must not be declined with no way to send the reason');
 });
 
 // ---------------------------------------------------------------------------

@@ -36,6 +36,36 @@ function quoted(note: string): string {
         + '</td></tr></table>';
 }
 
+// The address a decision is sent to.
+//
+// `contact_email` is optional on the row — a guest experience sign-up never
+// asks for one — so it is routinely blank, and a blank must not mean "tell
+// nobody". The address behind it is the email on the owner account, the one
+// they signed in with, which is always present. So: their contact email if
+// they gave one, otherwise their account email, otherwise (and only then)
+// nothing — which the caller treats as a reason to refuse the decision rather
+// than decide it in silence.
+//
+// (Route26 was approved on 1 December 2026 with a blank contact_email and its
+// owner, Sarah, was never notified: the decision saved, the email was skipped,
+// and the only trace was a `to: null` row in the error list. This is what makes
+// the account email the fallback, and the refusal below the floor.)
+async function recipientFor(
+    admin: ReturnType<typeof adminClient>,
+    provider: { contact_email?: string | null; owner_id?: string | null },
+): Promise<string> {
+    const direct = String(provider.contact_email || '').trim();
+    if (direct) return direct;
+    const ownerId = String(provider.owner_id || '').trim();
+    if (!ownerId) return '';
+    try {
+        const { data } = await admin.auth.admin.getUserById(ownerId);
+        return String((data && data.user && data.user.email) || '').trim();
+    } catch {
+        return '';
+    }
+}
+
 
 // Approving or declining a business application.
 //
@@ -102,7 +132,7 @@ export async function POST(req: Request) {
 
             const { data: provider } = await admin
                 .from('service_providers')
-                .select('id, business_name, logo, contact_email, status, approved_digest, changes_pending_at, trade, description, audience, stripe_payouts_enabled, photos, does_gas, does_oil, plan, trial_ends_at, kind, pricing_choice, billable_hourly_rate, covered_bands, stripe_mcc, stripe_product_description, custom_label, shape, commission_rate')
+                .select('id, owner_id, business_name, logo, contact_email, status, approved_digest, changes_pending_at, trade, description, audience, stripe_payouts_enabled, photos, does_gas, does_oil, plan, trial_ends_at, kind, pricing_choice, billable_hourly_rate, covered_bands, stripe_mcc, stripe_product_description, custom_label, shape, commission_rate')
                 .eq('id', id)
                 .maybeSingle();
 
@@ -359,6 +389,23 @@ export async function POST(req: Request) {
                 return { status: 409, body: { ok: false, error: 'There are no changes waiting on that one.' } };
             }
 
+            // A decision that is sent to the business must have somewhere to go.
+            // The decision is deliberately saved before the email, so a dead
+            // network cannot undo a decision that was made — but "there is nobody
+            // to tell" is a different thing from "the send failed", and it is
+            // knowable now, before anything is written. A provider must never go
+            // live, or be turned down, with no way to be told and nobody noticing.
+            // So the recipient is resolved up front and a decision with no address
+            // anywhere is refused loudly — the same shape as a decline with no
+            // reason — instead of saving the row and skipping the email in silence.
+            const recipient = await recipientFor(admin, provider);
+            if (!recipient) {
+                return { status: 409, body: { ok: false, error:
+                    'This business has no contact email, and there is no email on its '
+                    + 'owner account either, so they cannot be told of the decision. Add '
+                    + 'a contact email to the listing before deciding it.' } };
+            }
+
             const now = new Date().toISOString();
 
             // The digest is stamped from the row as it stands, which is what has
@@ -452,7 +499,7 @@ export async function POST(req: Request) {
             let emailed = false;
 
             try {
-                if (provider.contact_email) {
+                if (recipient) {
                     const name = escapeHtml(provider.business_name || 'your business');
 
                     const FOOT = 'You are receiving this because you listed a business on Galloway Getaways.';
@@ -564,7 +611,7 @@ export async function POST(req: Request) {
                         );
                     }
 
-                    emailed = await sendEmail(provider.contact_email, subject, html);
+                    emailed = await sendEmail(recipient, subject, html);
                 }
             } catch (mailErr: any) {
                 emailed = false;
@@ -574,7 +621,7 @@ export async function POST(req: Request) {
                 await logError('service-provider-decision-email', {
                     provider: id,
                     decision: decision,
-                    to: provider.contact_email || null,
+                    to: recipient || null,
                 });
             }
 
