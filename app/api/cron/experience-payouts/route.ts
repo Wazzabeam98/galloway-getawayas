@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 import { stripeRequest } from '@/lib/stripe';
 import { londonDayKey, shiftDayKey } from '@/lib/dayKey';
 import { sendEmail, emailLayout, escapeHtml, formatDate, button, SITE_URL, NEUTRAL_SUBTITLE } from '@/lib/email';
+import { providerEmailRecipient } from '@/lib/providerRecipient';
 import { logError } from '@/lib/logError';
 import { logMoneyFailure, alertDirectorsNow } from '@/lib/moneyAlert';
 import { readSchedule, arrivalSentence } from '@/lib/payoutTiming';
@@ -321,7 +322,7 @@ export async function GET(request: Request) {
             sent++;
 
             // Tell the provider, like a host. Best-effort: the money has gone.
-            const to = String(provider.contact_email || '');
+            const to = await providerEmailRecipient(admin, provider);
             if (to && !isAutomatedTestAddress(to)) {
                 try {
                     const schedule = await readSchedule(provider.stripe_account_id);

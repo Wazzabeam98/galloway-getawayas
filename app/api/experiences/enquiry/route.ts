@@ -3,6 +3,7 @@ import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
 import { adminClient } from '@/lib/supabaseAdmin';
 import { sendEmail, escapeHtml } from '@/lib/email';
+import { providerEmailRecipient } from '@/lib/providerRecipient';
 import { firstName } from '@/lib/utils';
 import { logError } from '@/lib/logError';
 
@@ -91,7 +92,7 @@ export async function POST(req: Request) {
                 .eq('id', guestId)
                 .maybeSingle();
             const guestFirst = firstName(guestProfile, 'A guest');
-            const to = (provider.contact_email || '').trim();
+            const to = await providerEmailRecipient(admin, provider);
             if (to) {
                 const aboutLine = itemName
                     ? `about <strong>${escapeHtml(itemName)}</strong>`

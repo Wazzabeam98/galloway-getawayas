@@ -16,6 +16,7 @@
 // Relative imports on purpose: this module is exercised by a unit test, and the
 // '@/' alias is a build-time path Node cannot resolve at runtime.
 import { sendEmail, emailLayout, escapeHtml, formatDate, NEUTRAL_SUBTITLE } from './email';
+import { providerEmailRecipient } from './providerRecipient';
 import { logError } from './logError';
 import { stripeRequest } from './stripe';
 import { formatGBP } from './formatMoney';
@@ -49,12 +50,13 @@ async function tellAboutStayCancel(admin: any, order: any): Promise<void> {
     try {
         const { data: prov } = await admin
             .from('service_providers')
-            .select('contact_email')
+            .select('owner_id, contact_email')
             .eq('id', order.provider_id)
             .maybeSingle();
-        if (prov && prov.contact_email) {
+        const to = await providerEmailRecipient(admin, prov);
+        if (to) {
             await sendEmail(
-                String(prov.contact_email),
+                to,
                 'A booking was cancelled: ' + date,
                 emailLayout(
                     '<p style="margin:0 0 16px;font-size:16px;">The guest booked with you for <strong>' + date

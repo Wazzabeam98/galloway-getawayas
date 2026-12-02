@@ -10,6 +10,7 @@ import {
     NEUTRAL_SUBTITLE, formatDate,
 } from '@/lib/email';
 import { supplierVatHtml } from '@/lib/vat';
+import { providerEmailRecipient } from '@/lib/providerRecipient';
 import { logError } from '@/lib/logError';
 import { formatGBP } from '@/lib/formatMoney';
 import { ltaNoticeRecord } from '@/lib/linkedTravelNotice';
@@ -66,9 +67,12 @@ export async function createRequestOrderFromSession(admin: any, cs: any): Promis
 
     const { data: prov } = await admin
         .from('service_providers')
-        .select('id, business_name, trade, shape, contact_email, exclusive_per_date, cancellation_window_hours, guest_details')
+        .select('id, owner_id, business_name, trade, shape, contact_email, exclusive_per_date, cancellation_window_hours, guest_details')
         .eq('id', md.provider_id)
         .maybeSingle();
+    // Where a provider notice goes: their contact_email, or the owner's account
+    // address when that is blank (lib/providerRecipient).
+    const provTo = await providerEmailRecipient(admin, prov);
 
     // MINT THE GUEST BEFORE THE INSERT for a signed-out standalone booker.
     //
@@ -330,8 +334,8 @@ export async function createRequestOrderFromSession(admin: any, cs: any): Promis
             }
         } catch (e) { console.error('[requestOrder] instant guest receipt failed', e); }
         try {
-            if (prov && prov.contact_email) {
-                await sendEmail(prov.contact_email, 'A new order came in', emailLayout(
+            if (provTo) {
+                await sendEmail(provTo, 'A new order came in', emailLayout(
                     allergyCallout(md.allergy)
                     + '<p style="margin:0 0 16px;font-size:16px;">A guest has ordered' + whereWhen + '. It’s paid — nothing to accept.</p>'
                     + linesHtml
@@ -348,9 +352,9 @@ export async function createRequestOrderFromSession(admin: any, cs: any): Promis
     // Tell the provider there is something to answer. Best-effort: the hold is
     // placed whether or not the mail sends, and the dashboard shows it anyway.
     try {
-        if (prov && prov.contact_email && order) {
+        if (provTo && order) {
             await sendEmail(
-                prov.contact_email,
+                provTo,
                 md.allergy
                     ? 'A guest would like to book you — allergy noted, please read'
                     : (md.note ? 'A guest would like to book you — please read their note' : 'A guest would like to book you'),

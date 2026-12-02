@@ -6,6 +6,7 @@ import { guestExperiencesOpen, exclusivePerDate } from '@/lib/serviceOrders';
 import { loadOrderForChange, buildChangeFeed, validateProposedChange } from '@/lib/orderChangeFeed';
 import { logError } from '@/lib/logError';
 import { sendEmail, emailLayout, escapeHtml, button, SITE_URL, NEUTRAL_SUBTITLE, formatDate } from '@/lib/email';
+import { providerEmailRecipient } from '@/lib/providerRecipient';
 import { formatTime } from '@/lib/utils';
 
 export const dynamic = 'force-dynamic';
@@ -72,7 +73,7 @@ export async function POST(request: Request) {
             }
             if (action === 'decline') {
                 await admin.from('service_orders').update({ pending_service_date: null, pending_service_time: null, pending_change_expires_at: null, pending_change_by: null }).eq('id', order.id).eq('status', 'confirmed');
-                await notifyProvider(loaded, 'declined', order.pending_service_date, order.pending_service_time);
+                await notifyProvider(admin, loaded, 'declined', order.pending_service_date, order.pending_service_time);
                 return NextResponse.json({ ok: true, status: 'declined' });
             }
             const newDate = String(order.pending_service_date).slice(0, 10);
@@ -87,7 +88,7 @@ export async function POST(request: Request) {
                 .update({ service_date: newDate, service_time: newTime, pending_service_date: null, pending_service_time: null, pending_change_expires_at: null, pending_change_by: null })
                 .eq('id', order.id).eq('status', 'confirmed');
             if (mvErr) return NextResponse.json({ ok: false, error: 'Could not move the booking.' }, { status: 500 });
-            await notifyProvider(loaded, 'accepted', newDate, newTime);
+            await notifyProvider(admin, loaded, 'accepted', newDate, newTime);
             return NextResponse.json({ ok: true, status: 'accepted', date: newDate });
         }
 
@@ -108,8 +109,9 @@ export async function POST(request: Request) {
 
         try {
             const prov = loaded.provider;
-            if (prov && prov.contact_email) {
-                await sendEmail(prov.contact_email, 'A guest wants to change a booking', emailLayout(
+            const to = await providerEmailRecipient(admin, prov);
+            if (to) {
+                await sendEmail(to, 'A guest wants to change a booking', emailLayout(
                     '<p>A guest has asked to move their ' + escapeHtml(order.item_name || 'booking') + ' to <strong>' + escapeHtml(formatDate(v.newDate))
                     + (v.newTime ? ' at ' + escapeHtml(formatTime(v.newTime)) : '')
                     + '</strong>. Nothing is charged either way — accept within 48 hours, or decline to keep the original.</p>'
@@ -126,10 +128,10 @@ export async function POST(request: Request) {
 }
 
 // Tell the provider how the guest answered the change THEY proposed.
-async function notifyProvider(loaded: any, outcome: 'accepted' | 'declined', date: any, time: any): Promise<void> {
+async function notifyProvider(admin: any, loaded: any, outcome: 'accepted' | 'declined', date: any, time: any): Promise<void> {
     try {
         const prov = loaded.provider;
-        const to = String((prov && prov.contact_email) || '').trim();
+        const to = await providerEmailRecipient(admin, prov);
         if (!to) return;
         const when = escapeHtml(formatDate(String(date).slice(0, 10)) + (time ? ' at ' + formatTime(String(time).slice(0, 5)) : ''));
         const item = escapeHtml(loaded.order.item_name || 'the booking');

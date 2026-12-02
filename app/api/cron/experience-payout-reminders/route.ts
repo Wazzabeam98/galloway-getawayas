@@ -3,6 +3,7 @@ import { adminClient } from '@/lib/supabaseAdmin';
 import { logError } from '@/lib/logError';
 import { londonDayKey } from '@/lib/dayKey';
 import { sendEmail, emailLayout, escapeHtml, button, SITE_URL } from '@/lib/email';
+import { providerEmailRecipient } from '@/lib/providerRecipient';
 import { isAutomatedTestAddress } from '@/lib/testAddresses';
 import { loadHeldOrders } from '@/lib/heldPayouts';
 import { planProviderReminders, providerReminderCopy } from '@/lib/experiencePayoutReminders';
@@ -38,7 +39,7 @@ export async function GET(request: Request) {
         // Approved guest providers without payouts — the only ones a reminder is for.
         const { data: providers, error: providerError } = await admin
             .from('service_providers')
-            .select('id, business_name, provider_name, contact_email')
+            .select('id, owner_id, business_name, provider_name, contact_email')
             .eq('audience', 'guest')
             .eq('status', 'approved')
             .or('stripe_payouts_enabled.is.null,stripe_payouts_enabled.eq.false');
@@ -66,7 +67,7 @@ export async function GET(request: Request) {
 
         for (const p of plan) {
             const provider = byId.get(p.providerId);
-            const to = provider && String(provider.contact_email || '');
+            const to = await providerEmailRecipient(admin, provider);
             if (!to || isAutomatedTestAddress(to)) continue;
 
             const rows = [{ provider_id: p.providerId, kind: p.kind }];

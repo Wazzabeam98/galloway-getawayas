@@ -10,6 +10,7 @@
 // go together. Read-only on the tables involved.
 
 import { sendEmail, emailLayout, escapeHtml, button, SITE_URL, NEUTRAL_SUBTITLE } from './email';
+import { providerEmailRecipient } from './providerRecipient';
 import { formatGBP } from './formatMoney';
 import { ukDate } from './dayKey';
 import type { RowOutcome } from './pushDispatch';
@@ -236,11 +237,12 @@ async function orderParts(admin: any, orderId: string) {
         .eq('id', orderId)
         .maybeSingle();
     if (!o) return null;
-    const { data: p } = await admin.from('service_providers').select('business_name, contact_email').eq('id', o.provider_id).maybeSingle();
+    const { data: p } = await admin.from('service_providers').select('owner_id, business_name, contact_email').eq('id', o.provider_id).maybeSingle();
     return {
         o,
         business: (p && p.business_name) || o.provider_name || 'The provider',
-        providerEmail: (p && p.contact_email) || '',
+        // contact_email, or the owner's account address when blank.
+        providerEmail: await providerEmailRecipient(admin, p),
         guestEmail: o.guest_email || await authEmail(admin, o.guest_id),
         guestFirst: await firstName(admin, o.guest_id),
         what: o.item_name || 'your booking',
