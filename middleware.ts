@@ -2,6 +2,7 @@ import { NextFetchEvent, NextRequest, NextResponse } from "next/server";
 import { createMiddlewareClient } from "@supabase/auth-helpers-nextjs";
 import {
   isAuthCookie,
+  isAuthEntryPath,
   lostSignInToReport,
   LEGACY_STAY_COOKIE,
   parseCookieHeader,
@@ -59,6 +60,9 @@ export async function middleware(request: NextRequest, event: NextFetchEvent) {
 async function handle(request: NextRequest, event: NextFetchEvent): Promise<NextResponse> {
   const path = request.nextUrl.pathname;
   const isDashboard = path === "/dashboard" || path.startsWith("/dashboard/");
+  // The sign-in flow's own pages: a missing cookie here is how signing in
+  // begins, not a lost session, so the detector below must not fire on them.
+  const authEntry = isAuthEntryPath(path);
   const secure = request.nextUrl.protocol === "https:";
   const sent = parseCookieHeader(request.headers.get("cookie"));
   const authCookies = sent.filter((c) => isAuthCookie(c.name));
@@ -83,7 +87,7 @@ async function handle(request: NextRequest, event: NextFetchEvent): Promise<Next
     const response = isDashboard
       ? NextResponse.redirect(new URL("/?error=Please log in first to see your dashboard.", request.url))
       : NextResponse.next();
-    const lost = lostSignInToReport({ seen, hasAuthCookie, sessionOk: false, isDocument });
+    const lost = lostSignInToReport({ seen, hasAuthCookie, sessionOk: false, isDocument, isAuthEntryPath: authEntry });
     if (lost) report(event, request, lost, seen!);
     if (seen && isDocument) response.headers.append("set-cookie", serializeCookie(SEEN_COOKIE, "", { maxAge: 0, secure }));
     if (hasLegacyStay) response.headers.append("set-cookie", serializeCookie(LEGACY_STAY_COOKIE, "", { maxAge: 0, secure }));
@@ -110,7 +114,7 @@ async function handle(request: NextRequest, event: NextFetchEvent): Promise<Next
   if (!sessionOk) {
     // A dead session (refresh token revoked, account deactivated) is left for
     // the page to discover — but if this device did not end it, it is told.
-    const lost = lostSignInToReport({ seen, hasAuthCookie, sessionOk, isDocument });
+    const lost = lostSignInToReport({ seen, hasAuthCookie, sessionOk, isDocument, isAuthEntryPath: authEntry });
     if (lost) report(event, request, lost, seen!, refusal);
     const out = isDashboard
       ? NextResponse.redirect(new URL("/?error=Please log in first to see your dashboard.", request.url))

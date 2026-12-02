@@ -234,6 +234,41 @@ test('a lost sign-in is reported once, on a page load, only where this device ha
     assert.equal(stay.parseSeen('nonsense'), null);
 });
 
+test('a missing cookie on the sign-in flow pages is not a lost sign-in', () => {
+    // /auth/callback is where a session is ACQUIRED: a document GET there
+    // legitimately has no sign-in cookie (OAuth code mid-exchange, or the
+    // emailed-link interstitial awaiting the button). A phone signing in there
+    // while still carrying a seconds-old gg_seen from the session it replaced
+    // reported cookie_gone on 7 Nov 2026 — a false alarm on the sign-in path.
+    const seen = stay.parseSeen(stay.seenValue(SID, 1_790_000_000));
+
+    assert.equal(stay.isAuthEntryPath('/auth/callback'), true);
+    assert.equal(stay.isAuthEntryPath('/auth/reset'), true);
+    assert.equal(stay.isAuthEntryPath('/'), false);
+    assert.equal(stay.isAuthEntryPath('/dashboard'), false);
+    // '/authors' is not an auth page — a prefix check must not swallow it.
+    assert.equal(stay.isAuthEntryPath('/authors'), false);
+
+    // The exact 7 Nov case: seen present, no cookie, a real document load — but
+    // on /auth/callback, so it must NOT report.
+    assert.equal(
+        stay.lostSignInToReport({ seen, hasAuthCookie: false, sessionOk: false, isDocument: true, isAuthEntryPath: true }),
+        null,
+        'signing in through /auth/callback is not a lost session',
+    );
+    // And a refused session on a sign-in page is suppressed too.
+    assert.equal(
+        stay.lostSignInToReport({ seen, hasAuthCookie: true, sessionOk: false, isDocument: true, isAuthEntryPath: true }),
+        null,
+    );
+    // The same signals on a NORMAL page still report — the detector's real job
+    // (the Safari 7-day cap loss on '/') is untouched.
+    assert.equal(
+        stay.lostSignInToReport({ seen, hasAuthCookie: false, sessionOk: false, isDocument: true, isAuthEntryPath: false }),
+        'cookie_gone',
+    );
+});
+
 test('a sign-in that ends overnight is information; one lost within hours is still an error', () => {
     // The 7 Oct entry: a Mac Safari device back after 934 minutes with no cookie.
     assert.equal(stay.lostSignInIsExpected('cookie_gone', 934), true);
