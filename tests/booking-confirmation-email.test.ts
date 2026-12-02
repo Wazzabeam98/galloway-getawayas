@@ -91,13 +91,36 @@ const call = () =>
         body: JSON.stringify({ type: 'booking_status', bookingId: 'b1' }),
     });
 
+// Dates are relative to "now", never fixed, or the test rots: the email works
+// the free-cancellation window out LIVE from the check-in date, so a stay that
+// was in the future when this was written reads as "outside the window" once
+// real time passes its deadline, and the /Free cancellation/ assertion fails.
+// (That is exactly what happened once the clock went past 21 Nov 2026.) So the
+// stay sits well in the future, and the deadline is derived through the very
+// helper the route uses — cancellationPosition — so the expected date can never
+// drift from the computed one, whatever the policy maths does.
+const { cancellationPosition } = require('@/lib/cancellationView');
+
+function dayKey(offsetDays: number): string {
+    const d = new Date();
+    d.setUTCDate(d.getUTCDate() + offsetDays);
+    return d.toISOString().slice(0, 10);
+}
+
+const CHECK_IN = dayKey(45);
+const CHECK_OUT = dayKey(48);
+const BALANCE_DUE = dayKey(15);
+const FREE_UNTIL: string = cancellationPosition({
+    checkIn: CHECK_IN, policy: undefined, customDays: undefined, nonRefundable: false,
+}).freeUntilKey;
+
 const base = {
     id: 'b1', listing_id: 'l1', guest_id: GUEST, host_id: HOST,
-    check_in: '2026-11-26', check_out: '2026-11-29', guests: 2,
+    check_in: CHECK_IN, check_out: CHECK_OUT, guests: 2,
     total_price: 600, status: 'confirmed',
     amount_paid: 150, amount_refunded: 0,
-    balance_amount: 450, balance_due_date: '2026-10-27',
-    free_cancel_until: '2026-11-21',
+    balance_amount: 450, balance_due_date: BALANCE_DUE,
+    free_cancel_until: FREE_UNTIL,
 };
 
 test('a deposit booking is told when the balance comes out', async () => {
@@ -112,7 +135,7 @@ test('a deposit booking is told when the balance comes out', async () => {
     const html = sent[0].html;
     assert.match(html, /Still to pay/);
     assert.match(html, /&pound;450\.00/, 'the balance, not the total');
-    assert.match(html, /2026-10-27/, 'the date it is taken');
+    assert.match(html, new RegExp(BALANCE_DUE), 'the date it is taken');
     assert.match(html, /same card/);
     assert.match(html, /pay it sooner/, 'and that they need not wait');
 });
@@ -123,7 +146,7 @@ test('the free-cancellation deadline and what they get back are both there', asy
     const html = sent[0].html;
 
     assert.match(html, /Free cancellation/);
-    assert.match(html, /2026-11-21/, 'the deadline');
+    assert.match(html, new RegExp(FREE_UNTIL), 'the deadline, computed live from check-in');
     assert.match(html, /&pound;150\.00/, 'what they would get back — what they have actually paid');
     assert.doesNotMatch(html, /&pound;600\.00 today/, 'not the headline price they have not paid');
 });
@@ -151,7 +174,7 @@ test('a booking past its free-cancellation window does not invent a deadline', a
     // stay whose check-in has already gone by (Moderate → free until five days
     // before, long past). The email must not invent a deadline; it says the
     // plain thing instead.
-    const { route, sent } = load({ ...base, check_in: '2026-01-05', check_out: '2026-01-08' });
+    const { route, sent } = load({ ...base, check_in: dayKey(-60), check_out: dayKey(-57) });
     await route.POST(call());
     const html = sent[0].html;
 
