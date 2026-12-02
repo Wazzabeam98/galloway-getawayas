@@ -50,6 +50,13 @@ function load(options: {
     customLabel?: string | null;
     audience?: string;
     shape?: string;
+    // The provider's stored contact address. Defaults to a real one; pass '' to
+    // model the Route26 case where the wizard stored a blank.
+    contactEmail?: string | null;
+    // What auth.admin.getUserById hands back for the owner — the proved account
+    // address the route falls back to when contact_email is blank. null models a
+    // provider with no account email at all.
+    ownerEmail?: string | null;
 } = {}) {
     const delivered = options.delivered !== false;
     const sent: any[] = [];
@@ -58,9 +65,10 @@ function load(options: {
 
     const provider = {
         id: PROVIDER_ID,
+        owner_id: 'owner-1',
         business_name: 'Solway Sparkle',
         logo: null,
-        contact_email: 'hello@solwaysparkle.test',
+        contact_email: options.contactEmail === undefined ? 'hello@solwaysparkle.test' : options.contactEmail,
         status: options.status || 'pending_review',
         trade: options.trade || 'sponge',
         does_gas: options.doesGas === true,
@@ -120,7 +128,19 @@ function load(options: {
         return chain;
     }
 
-    stubModule('@/lib/supabaseAdmin', { adminClient: () => ({ from: (t: string) => builder(t) }) });
+    stubModule('@/lib/supabaseAdmin', {
+        adminClient: () => ({
+            from: (t: string) => builder(t),
+            auth: {
+                admin: {
+                    getUserById: async () => ({
+                        data: { user: options.ownerEmail ? { email: options.ownerEmail } : null },
+                        error: null,
+                    }),
+                },
+            },
+        }),
+    });
     stubModule('@supabase/auth-helpers-nextjs', {
         createRouteHandlerClient: () => ({
             auth: { getUser: async () => ({ data: { user: { id: ADMIN_ID } } }) },
@@ -227,6 +247,41 @@ test('an email that did send reports so, and logs nothing', async () => {
 
     assert.equal(res.body.emailed, true);
     assert.equal(logged.length, 0);
+});
+
+// ---------------------------------------------------------------------------
+// A blank contact_email does not drop the decision on the floor.
+//
+// A guest experience wizard can reach submit before the effect that seeds the
+// contact field from the account address has run, so the provider row is
+// approved with contact_email ''. Route26 was: approved on 1 Dec, emailed to
+// nobody, and the only trace was a null recipient in the error log. The route
+// now falls back to the owner's proved account address.
+// ---------------------------------------------------------------------------
+
+test('a blank contact_email falls back to the owner account address', async () => {
+    const { route, sent, logged } = load({
+        delivered: true, contactEmail: '', ownerEmail: 'sarah@route26.test',
+    });
+    const res: any = await route.POST(call('approve'));
+
+    assert.equal(sent.length, 1, 'the email is still sent — to the account address');
+    assert.equal(sent[0].to, 'sarah@route26.test');
+    assert.equal(res.body.emailed, true);
+    assert.equal(logged.length, 0, 'and nothing is logged, because it did send');
+});
+
+test('a provider with no address anywhere fails loudly under its own kind', async () => {
+    const { route, sent, logged } = load({
+        delivered: true, contactEmail: '', ownerEmail: null,
+    });
+    const res: any = await route.POST(call('approve'));
+
+    assert.equal(sent.length, 0, 'there was nobody to send to');
+    assert.equal(res.body.emailed, false, 'the screen must not report it went through');
+    assert.equal(logged.length, 1);
+    assert.match(logged[0].message, /service-provider-decision-no-recipient/,
+        'a missing recipient is its own error kind, not an ordinary send failure');
 });
 
 // ---------------------------------------------------------------------------

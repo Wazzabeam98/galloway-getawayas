@@ -102,7 +102,7 @@ export async function POST(req: Request) {
 
             const { data: provider } = await admin
                 .from('service_providers')
-                .select('id, business_name, logo, contact_email, status, approved_digest, changes_pending_at, trade, description, audience, stripe_payouts_enabled, photos, does_gas, does_oil, plan, trial_ends_at, kind, pricing_choice, billable_hourly_rate, covered_bands, stripe_mcc, stripe_product_description, custom_label, shape, commission_rate')
+                .select('id, owner_id, business_name, logo, contact_email, status, approved_digest, changes_pending_at, trade, description, audience, stripe_payouts_enabled, photos, does_gas, does_oil, plan, trial_ends_at, kind, pricing_choice, billable_hourly_rate, covered_bands, stripe_mcc, stripe_product_description, custom_label, shape, commission_rate')
                 .eq('id', id)
                 .maybeSingle();
 
@@ -451,8 +451,29 @@ export async function POST(req: Request) {
             // be read.
             let emailed = false;
 
+            // WHO HEARS ABOUT THE DECISION.
+            //
+            // contact_email is the first choice, but it can be blank: a guest
+            // experience wizard can reach submit before the effect that seeds
+            // the field from the account address has run, and a blank was stored
+            // (Route26 was approved on 1 Dec with contact_email '' and nobody was
+            // told). The owner's account address is always a real, proved inbox —
+            // it confirmed the sign-up — so fall back to it rather than drop the
+            // decision on the floor. A genuinely address-less provider (neither)
+            // is logged LOUDLY below under its own kind, not as an ordinary send
+            // failure, because it means a live business can never be reached.
+            let recipient = String(provider.contact_email || '').trim();
+            if (!recipient && provider.owner_id) {
+                try {
+                    const { data: ownerUser } = await admin.auth.admin.getUserById(provider.owner_id);
+                    recipient = String((ownerUser && ownerUser.user && ownerUser.user.email) || '').trim();
+                } catch {
+                    recipient = '';
+                }
+            }
+
             try {
-                if (provider.contact_email) {
+                if (recipient) {
                     const name = escapeHtml(provider.business_name || 'your business');
 
                     const FOOT = 'You are receiving this because you listed a business on Galloway Getaways.';
@@ -564,18 +585,26 @@ export async function POST(req: Request) {
                         );
                     }
 
-                    emailed = await sendEmail(provider.contact_email, subject, html);
+                    emailed = await sendEmail(recipient, subject, html);
                 }
             } catch (mailErr: any) {
                 emailed = false;
             }
 
             if (!emailed) {
-                await logError('service-provider-decision-email', {
-                    provider: id,
-                    decision: decision,
-                    to: provider.contact_email || null,
-                });
+                // A missing recipient is not the same as a send that bounced:
+                // it means the business has no address at all and will never be
+                // reachable about a booking or a payout either, so it gets its
+                // own error kind rather than hiding among ordinary send failures.
+                await logError(
+                    recipient ? 'service-provider-decision-email' : 'service-provider-decision-no-recipient',
+                    {
+                        provider: id,
+                        decision: decision,
+                        to: recipient || null,
+                        ...(recipient ? {} : { note: 'provider has no contact_email and no account email — nobody could be told of the decision' }),
+                    }
+                );
             }
 
             // The decision stands either way, so this is not an error status. The
