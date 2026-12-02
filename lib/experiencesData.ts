@@ -631,6 +631,9 @@ async function shapeProviders(admin: any, fromKey: string, toKey: string, paused
         }
 
         const tenure = providerTenure(p.created_at);
+        // The provider's own gallery photos, resolved. Used for the card image
+        // and as the hero fallback below.
+        const galleryPhotos = Array.isArray(p.photos) ? p.photos.filter(Boolean).map((k: string) => getImageUrl(k)) : [];
         providers.push({
             id: p.id,
             business_name: p.business_name,
@@ -656,7 +659,7 @@ async function shapeProviders(admin: any, fromKey: string, toKey: string, paused
             hostSinceYear: tenure.sinceYear,
             hostMonthsHosting: tenure.monthsHosting,
             maxGuests: shape === 'slot' ? null : intOrNull(p.guest_details && p.guest_details.max_guests),
-            photos: Array.isArray(p.photos) ? p.photos.filter(Boolean).map((k: string) => getImageUrl(k)) : [],
+            photos: galleryPhotos,
             galleryKeys: Array.from(new Set([
                 ...(Array.isArray(p.photos) ? p.photos.filter(Boolean) : []),
                 ...(itemsBy[p.id] || []).map((it: any) => it.image).filter(Boolean),
@@ -744,7 +747,13 @@ async function shapeProviders(admin: any, fromKey: string, toKey: string, paused
             lead_time_days: Number(p.lead_time_days) || 0,
             horizonDays: Math.max(1, Math.min(365, Number(p.guest_details && p.guest_details.booking_horizon_days) || 90)),
             offeredTimes: offeredTimes(p.guest_details),
-            hero: (items.find((i: MpItem) => i.image) || {}).image || null,
+            // The card image: an item's own photo first (a dish, a class in
+            // action), then the provider's gallery. A provider who uploaded
+            // gallery photos but no per-item image — Route26 — had a null hero
+            // and was dropped from the home shelf (which shows photo'd cards
+            // only) and shown a bare placeholder on browse, though it had real
+            // photos all along. The gallery is a real photo, so it counts.
+            hero: (items.find((i: MpItem) => i.image) || {}).image || galleryPhotos[0] || null,
             areas: (areasBy[p.id] || []).map((a: any) => a.label).filter(Boolean),
             // The venue's own point (lib/venuePoint.ts), never a 0,0 region row.
             mapLat: venueMapPoint(p, areasBy[p.id])?.lat ?? null,
