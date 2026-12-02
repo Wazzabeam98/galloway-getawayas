@@ -138,16 +138,34 @@ export function parseSeen(value: string | null | undefined): { sessionId: string
 
 export type LostSignIn = 'cookie_gone' | 'session_refused';
 
+// The sign-in flow's own pages (/auth/callback and the rest of /auth/). These
+// are where a session is ACQUIRED, not where one is lost: a document GET here
+// legitimately carries no sign-in cookie yet — the OAuth code is mid-exchange,
+// or the emailed-link interstitial is being rendered before the person presses
+// the button — so the lost-sign-in detector must never fire on them. A phone
+// signing in through the /auth/callback interstitial, still carrying a
+// seconds-old gg_seen from the session it was replacing, was reported as
+// cookie_gone on 7 Nov 2026 (Android, minutesSinceSeen 0) for exactly this
+// reason: the marker of the old session outlived its cookie by a few seconds,
+// and the new sign-in's first request landed on /auth/callback in between.
+export function isAuthEntryPath(path: string | null | undefined): boolean {
+    const p = String(path || '');
+    return p === '/auth' || p.startsWith('/auth/');
+}
+
 // Report only on a real page load (not a prefetch or a router fetch, which
-// arrive in bursts and would report one loss several times), and only when
-// this device had a live sign-in it did not end.
+// arrive in bursts and would report one loss several times), only when this
+// device had a live sign-in it did not end, and never on the sign-in flow's
+// own pages (isAuthEntryPath), where a missing cookie is how signing in begins.
 export function lostSignInToReport(args: {
     seen: { sessionId: string; at: number } | null;
     hasAuthCookie: boolean;
     sessionOk: boolean;
     isDocument: boolean;
+    isAuthEntryPath?: boolean;
 }): LostSignIn | null {
     if (!args.seen || !args.isDocument) return null;
+    if (args.isAuthEntryPath) return null;
     if (!args.hasAuthCookie) return 'cookie_gone';
     if (!args.sessionOk) return 'session_refused';
     return null;
