@@ -102,7 +102,7 @@ export async function POST(req: Request) {
 
             const { data: provider } = await admin
                 .from('service_providers')
-                .select('id, business_name, logo, contact_email, status, approved_digest, changes_pending_at, trade, description, audience, stripe_payouts_enabled, photos, does_gas, does_oil, plan, trial_ends_at, kind, pricing_choice, billable_hourly_rate, covered_bands, stripe_mcc, stripe_product_description, custom_label, shape, commission_rate')
+                .select('id, owner_id, business_name, logo, contact_email, status, approved_digest, changes_pending_at, trade, description, audience, stripe_payouts_enabled, photos, does_gas, does_oil, plan, trial_ends_at, kind, pricing_choice, billable_hourly_rate, covered_bands, stripe_mcc, stripe_product_description, custom_label, shape, commission_rate')
                 .eq('id', id)
                 .maybeSingle();
 
@@ -359,6 +359,33 @@ export async function POST(req: Request) {
                 return { status: 409, body: { ok: false, error: 'There are no changes waiting on that one.' } };
             }
 
+            // WHO HEARS ABOUT THE DECISION — resolved BEFORE anything is written.
+            //
+            // contact_email is the first choice but can be blank: a guest
+            // experience wizard can reach submit before the field is seeded from
+            // the account address (Route26 was approved on 1 Dec with
+            // contact_email '' and nobody was told). The owner's account address
+            // is a real, proved inbox — it confirmed the sign-up — so fall back to
+            // it. "There is nobody to tell" is knowable now and is NOT the same as
+            // a send that failed, so a decision with no address anywhere is
+            // refused here, before the status is written: a provider must never go
+            // live, or be turned down, with no way to be told and in silence.
+            let recipient = String(provider.contact_email || '').trim();
+            if (!recipient && provider.owner_id) {
+                try {
+                    const { data: ownerUser } = await admin.auth.admin.getUserById(provider.owner_id);
+                    recipient = String((ownerUser && ownerUser.user && ownerUser.user.email) || '').trim();
+                } catch {
+                    recipient = '';
+                }
+            }
+            if (!recipient) {
+                return { status: 409, body: { ok: false, error:
+                    'This business has no contact email, and there is no email on its '
+                    + 'owner account either, so they cannot be told of the decision. Add '
+                    + 'a contact email to the listing before deciding it.' } };
+            }
+
             const now = new Date().toISOString();
 
             // The digest is stamped from the row as it stands, which is what has
@@ -452,7 +479,7 @@ export async function POST(req: Request) {
             let emailed = false;
 
             try {
-                if (provider.contact_email) {
+                if (recipient) {
                     const name = escapeHtml(provider.business_name || 'your business');
 
                     const FOOT = 'You are receiving this because you listed a business on Galloway Getaways.';
@@ -564,17 +591,21 @@ export async function POST(req: Request) {
                         );
                     }
 
-                    emailed = await sendEmail(provider.contact_email, subject, html);
+                    emailed = await sendEmail(recipient, subject, html);
                 }
             } catch (mailErr: any) {
                 emailed = false;
             }
 
             if (!emailed) {
+                // A recipient is guaranteed by the refusal above, so this is a
+                // genuine send failure (no API key, a Resend refusal, a dead
+                // network) — not "nobody to tell". The decision still stands; the
+                // screen reads `emailed` and says the message did not go.
                 await logError('service-provider-decision-email', {
                     provider: id,
                     decision: decision,
-                    to: provider.contact_email || null,
+                    to: recipient,
                 });
             }
 

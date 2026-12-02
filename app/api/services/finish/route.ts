@@ -247,6 +247,14 @@ export async function POST(req: Request) {
                 ...(Object.keys(pickColumns(incoming, GUEST_CONTENT_KEYS)).length
                     ? { guest_details: pickColumns(incoming, GUEST_CONTENT_KEYS) }
                     : {}),
+                // The address every later email goes to — approval, a guest
+                // booking, a payout reminder — must never be blank. A guest
+                // experience wizard can reach submit with the contact field
+                // empty (it seeds from the account email in an effect that may
+                // not have run), and a blank here is how Route26 was approved to
+                // nobody. Fall back to the proved application address — the one
+                // that opened this link — which is always a real inbox.
+                contact_email: String(incoming.contact_email || '').trim() || row.email,
                 owner_id: owner,
                 audience: audienceForTrade(row.trade),
                 trade: row.trade,
